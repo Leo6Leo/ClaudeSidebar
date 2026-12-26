@@ -1,0 +1,13 @@
+# Swift build output
+.build/
+.swiftpm/
+*.app
+
+# macOS
+.DS_Store
+
+# Type stubs Claude generates for the mod
+mod/codex-sidebar/.claude-plugin/types/claude-code*/
+
+# Promo video sources and renders (large)
+promo/
