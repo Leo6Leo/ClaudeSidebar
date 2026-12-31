@@ -74,7 +74,8 @@ struct SavedState: Codable {
     var config: SidebarConfig
     var collapsed: Set<String> = []
     var expanded: Set<String> = []
-    var showAll: Set<String> = []
+    /// How many times "Show more" was pressed in each folder.
+    var morePages: [String: Int] = [:]
     var seen: [String: String] = [:]
     var unread: Set<String> = []
     var firstLaunch: String = Dates.format(Date())
@@ -103,7 +104,7 @@ struct SavedState: Codable {
         config = try c.decode(SidebarConfig.self, forKey: .config)
         collapsed = try c.decodeIfPresent(Set<String>.self, forKey: .collapsed) ?? []
         expanded = try c.decodeIfPresent(Set<String>.self, forKey: .expanded) ?? []
-        showAll = try c.decodeIfPresent(Set<String>.self, forKey: .showAll) ?? []
+        morePages = try c.decodeIfPresent([String: Int].self, forKey: .morePages) ?? [:]
         seen = try c.decodeIfPresent([String: String].self, forKey: .seen) ?? [:]
         unread = try c.decodeIfPresent(Set<String>.self, forKey: .unread) ?? []
         firstLaunch = try c.decodeIfPresent(String.self, forKey: .firstLaunch) ?? Dates.format(Date())

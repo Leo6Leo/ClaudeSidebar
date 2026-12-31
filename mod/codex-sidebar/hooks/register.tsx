@@ -4,12 +4,12 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Config, ListMessage, Row, Section, Session, Tab } from '../types'
 
 const PANE = 'codex-sidebar'
-const REFRESH_MS = 15000
+const REFRESH_MS = 5000
 // What the app asks for (archive, rename, pin) is picked up sooner than that.
 const COMMAND_MS = 4000
 // How long the session that last listed the others keeps that job without
 // doing it again; past this, another session's mod takes over.
-const LEASE_MS = 35000
+const LEASE_MS = 15000
 const SESSIONS_PER_FOLDER = 5
 const RECENT_MS = 30 * 60000
 const SCRATCH = '/scratch-workspaces/'

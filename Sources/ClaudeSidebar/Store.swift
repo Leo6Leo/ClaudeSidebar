@@ -143,6 +143,9 @@ final class SidebarStore: ObservableObject {
     }
     private var workingSince: [String: Date] = [:]
     private var lastWorkingAt: [String: Date] = [:]
+    /// Turns just seen finishing, until a scan started after that has said
+    /// whether background work is left; if none is, the settle time is skipped.
+    private var justFinished: Set<String> = []
     static let backgroundWindow: TimeInterval = 45
     static let workingSettle: TimeInterval = 8
     /// Activity moving after a turn counts as background work only this soon
@@ -643,13 +646,17 @@ final class SidebarStore: ObservableObject {
                 if before.running {
                     state.finishedAt[s.id] = Dates.format(s.lastActivity)
                     finished = true
+                    justFinished.insert(s.id)
                 } else if s.lastActivity > before.activity {
                     quietMoves[s.id] = Date()
                 }
             }
             lastLook[s.id] = (s.isRunning, s.lastActivity)
         }
-        if finished { save() }
+        if finished {
+            save()
+            scanAgents()
+        }
         updateWorking()
     }
 
@@ -672,13 +679,28 @@ final class SidebarStore: ObservableObject {
 
     /// Reads the sub-agents' files off the main thread.
     private func scanAgents() {
+        // Only turns that ended before this scan began can be settled by it.
+        let ended = justFinished
+        justFinished = []
         Task.detached(priority: .utility) { [agentWatch] in
             let running = await agentWatch.scan()
             await MainActor.run { [weak self] in
                 self?.agentsRunning = running
                 self?.matchAgents()
+                self?.settleFinished(ended)
             }
         }
+    }
+
+    /// Moves sessions whose turn ended with nothing left behind out of
+    /// `working` at once, rather than after `workingSettle`.
+    private func settleFinished(_ ended: Set<String>) {
+        guard !ended.isEmpty else { return }
+        let running = Set(rawSessions.filter(\.isRunning).map(\.id))
+        for id in ended where !running.contains(id) && !agentBusy.contains(id) {
+            lastWorkingAt[id] = nil
+        }
+        updateWorking()
     }
 
     private func matchAgents() {
@@ -808,7 +830,7 @@ final class SidebarStore: ObservableObject {
         withAnimation(.spring(response: 0.3, dampingFraction: 0.86)) {
             if isNoFolderOpen {
                 state.expanded.remove(Paths.noFolder)
-                state.showAll.remove(Paths.noFolder)
+                state.morePages[Paths.noFolder] = nil
             } else {
                 state.expanded.insert(Paths.noFolder)
             }
@@ -965,7 +987,24 @@ final class SidebarStore: ObservableObject {
 
     func toggleSection(_ id: String) { toggle(&state.collapsed, id) }
     func toggleFolder(_ folder: String) { toggle(&state.expanded, folder) }
-    func toggleShowAll(_ folder: String) { toggle(&state.showAll, folder) }
+
+    /// How many more rows each press of "Show more" adds.
+    static let moreStep = 5
+
+    /// How many of a folder's `total` rows show, starting from `preview`.
+    func shownCount(_ folder: String, preview: Int, total: Int) -> Int {
+        min(total, preview + (state.morePages[folder] ?? 0) * Self.moreStep)
+    }
+
+    func showMore(_ folder: String) {
+        state.morePages[folder, default: 0] += 1
+        save()
+    }
+
+    func showLess(_ folder: String) {
+        state.morePages[folder] = nil
+        save()
+    }
 
     private func toggle(_ set: inout Set<String>, _ value: String) {
         if set.contains(value) { set.remove(value) } else { set.insert(value) }

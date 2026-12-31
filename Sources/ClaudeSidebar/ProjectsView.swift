@@ -174,13 +174,13 @@ private struct FolderBlock: View {
 
     var body: some View {
         let isOpen = store.state.expanded.contains(folder)
-        let showAll = store.state.showAll.contains(folder)
         let busy = sessions.contains(where: store.isWorking)
         let flagged = sessions.contains(where: store.needsAttention)
         // Side sessions nest under the session that started them; the preview
         // counts whole groups, so a parent never shows without its children.
         let groups = SessionTree.groups(sessions)
-        let visible = (showAll ? groups : Array(groups.prefix(Self.previewCount))).flatMap { $0 }
+        let shown = store.shownCount(folder, preview: Self.previewCount, total: groups.count)
+        let visible = groups.prefix(shown).flatMap { $0 }
 
         VStack(alignment: .leading, spacing: 0) {
             PressableRow(isTarget: false, action: toggle) { hovering in
@@ -224,9 +224,14 @@ private struct FolderBlock: View {
                         SessionRow(session: item.session, depth: item.depth)
                             .transition(.opacity)
                     }
-                    if groups.count > Self.previewCount {
-                        NoteRow(text: showAll ? "Show less" : "Show more") {
-                            withAnimation(Theme.disclose) { store.toggleShowAll(folder) }
+                    if shown < groups.count {
+                        NoteRow(text: "Show more (\(groups.count - shown))") {
+                            withAnimation(Theme.disclose) { store.showMore(folder) }
+                        }
+                    }
+                    if shown > Self.previewCount {
+                        NoteRow(text: "Show less") {
+                            withAnimation(Theme.disclose) { store.showLess(folder) }
                         }
                     }
                 }
@@ -308,7 +313,7 @@ struct NoFolderFooter: View {
 }
 
 /// The No folder sessions in a glass card over the list: the latest three,
-/// and every one behind "Show more". A clear edge and shadow set it apart.
+/// and five more with each "Show more". A clear edge and shadow set it apart.
 struct NoFolderDropUp: View {
     @EnvironmentObject var store: SidebarStore
 
@@ -317,18 +322,24 @@ struct NoFolderDropUp: View {
 
     var body: some View {
         let sessions = store.sessionsByFolder[Paths.noFolder] ?? []
-        let showAll = store.state.showAll.contains(Paths.noFolder)
-        let visible = showAll ? sessions : Array(sessions.prefix(Self.previewCount))
-        let hasMore = sessions.count > Self.previewCount
+        let shown = store.shownCount(Paths.noFolder, preview: Self.previewCount, total: sessions.count)
+        let visible = Array(sessions.prefix(shown))
+        let hasMore = shown < sessions.count
+        let hasLess = shown > Self.previewCount
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-        let height = min(Self.maxListHeight, CGFloat(visible.count + (hasMore ? 1 : 0)) * Theme.rowHeight + 8)
+        let height = min(Self.maxListHeight, CGFloat(visible.count + (hasMore ? 1 : 0) + (hasLess ? 1 : 0)) * Theme.rowHeight + 8)
 
         let card = ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(visible) { s in SessionRow(session: s, leading: 0) }
                 if hasMore {
-                    NoteRow(text: showAll ? "Show less" : "Show more (\(sessions.count - Self.previewCount))", leading: 0) {
-                        withAnimation(Theme.disclose) { store.toggleShowAll(Paths.noFolder) }
+                    NoteRow(text: "Show more (\(sessions.count - shown))", leading: 0) {
+                        withAnimation(Theme.disclose) { store.showMore(Paths.noFolder) }
+                    }
+                }
+                if hasLess {
+                    NoteRow(text: "Show less", leading: 0) {
+                        withAnimation(Theme.disclose) { store.showLess(Paths.noFolder) }
                     }
                 }
             }
