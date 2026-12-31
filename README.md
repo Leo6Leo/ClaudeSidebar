@@ -59,6 +59,9 @@ The two talk through JSON files in `~/.claude/mods/`:
   every 10 seconds while a session runs, and once a minute otherwise.
 - `codex-sidebar-commands.json`: rename and archive requests from the app.
 - `codex-sidebar-results.json`: how those requests went.
+- `codex-sidebar-focus.json`: the session focused in Claude's window, which the app highlights.
+- `codex-sidebar-search.json` and `codex-sidebar-search-results.json`: a search of conversation
+  contents from the app's search box, and what it found.
 
 The app's own settings (sections, docking, read state) are kept in
 `~/Library/Application Support/ClaudeSidebar/state.json`.

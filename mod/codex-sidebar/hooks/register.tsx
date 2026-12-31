@@ -26,9 +26,14 @@ const SERVER = 'ccd_session_mgmt'
 // the session list as this mod sees it, which the app reads. `commands`: where
 // the app asks for archive / rename / pin. `results`: how those went.
 // `debug`: why the last refresh failed. `leader`: which session's mod lists the
-// sessions for all of them, and when it last did.
+// sessions for all of them, and when it last did. `focus`: the session Claude's
+// window shows focused, written apart from the bridge and more often, so the
+// app's highlight follows a switch in Claude within a second. `search`: where
+// the app's search box asks for a search of conversation contents, and
+// `search-results`: the sessions that matched.
+type FileName = 'debug' | 'bridge' | 'commands' | 'results' | 'leader' | 'focus' | 'search' | 'search-results'
 let modsDir: string | undefined
-async function file($: EngineInterface, name: 'debug' | 'bridge' | 'commands' | 'results' | 'leader'): Promise<string> {
+async function file($: EngineInterface, name: FileName): Promise<string> {
   modsDir ??= `${(await $.env.get('HOME')) ?? ''}/.claude/mods`
   return `${modsDir}/codex-sidebar-${name}.json`
 }
@@ -37,6 +42,9 @@ async function liveDir($: EngineInterface): Promise<string> {
   return (await file($, 'bridge')).replace(/bridge\.json$/, 'live')
 }
 const BRIDGE_SCHEMA = 4
+const FOCUS_MS = 1000
+// Checked four times a second: a search waits on this before it starts.
+const SEARCH_POLL_MS = 250
 
 // No sections until you make some; every folder starts under 其他 (Others).
 const DEFAULT_CONFIG: Config = { sections: [] }
@@ -390,6 +398,60 @@ async function listSessions($: EngineInterface) {
   await $.fs.write(await file($, 'leader'), JSON.stringify({ owner: ME, at: listedAt, listedAt })).catch(() => {})
 }
 
+type WindowLayout = {
+  main_window?: { tab?: string; panes?: { kind?: string; session_id?: string; focused?: boolean }[] }
+}
+
+let lastFocus = { key: '', at: 0 }
+
+async function writeFocus($: EngineInterface) {
+  let focused: string | null = null
+  let tab: string | null = null
+  try {
+    const text = textOf(await $.mcp.call('ccd_window', 'get_window_layout', {}))
+    const layout = parse<WindowLayout>(text.slice(text.indexOf('{')))
+    if (!layout) return
+    tab = layout.main_window?.tab ?? null
+    const pane = layout.main_window?.panes?.find(p => p.focused && p.kind === 'session')
+    focused = tab === 'code' ? (pane?.session_id ?? null) : null
+  } catch {
+    return
+  }
+  // Rewritten when it changes, and every few seconds so the app can tell a
+  // live answer from one left by a closed session.
+  const key = `${focused}|${tab}`
+  if (key === lastFocus.key && Date.now() - lastFocus.at < 3000) return
+  lastFocus = { key, at: Date.now() }
+  await $.fs.write(await file($, 'focus'), JSON.stringify({ focused, tab, updatedAt: new Date().toISOString() })).catch(() => {})
+}
+
+type SearchHit = { sessionId?: string; snippet?: string }
+
+let searchingId = ''
+
+// Runs the search the app last asked for, once: an answer already written for
+// that request (by this or another session's copy of the mod) is left alone.
+async function answerSearch($: EngineInterface) {
+  const ask = parse<{ id?: string; query?: string }>(await $.fs.read(await file($, 'search')).catch(() => ''))
+  const query = ask?.query?.trim() ?? ''
+  if (!ask?.id || query.length < 2 || ask.id === searchingId) return
+  const done = parse<{ id?: string }>(await $.fs.read(await file($, 'search-results')).catch(() => ''))
+  if (done?.id === ask.id) return
+  searchingId = ask.id
+  let hits: { sessionId: string; snippet: string }[] = []
+  let error: string | undefined
+  try {
+    const text = await unwrap($, textOf(await $.mcp.call(SERVER, 'search_session_transcripts', { query, limit: 30 })))
+    // The reply is a line of prose, then the JSON.
+    const json = parse<SearchHit[]>(text.slice(text.indexOf('[')))
+    if (!json) error = text.slice(0, 200)
+    hits = (json ?? []).filter(h => h.sessionId).map(h => ({ sessionId: h.sessionId as string, snippet: h.snippet ?? '' }))
+  } catch (err) {
+    error = String(err).slice(0, 200)
+  }
+  await $.fs.write(await file($, 'search-results'), JSON.stringify({ id: ask.id, query, hits, error })).catch(() => {})
+}
+
 async function persist($: EngineInterface, key: keyof typeof PERSISTED, value: unknown) {
   await $.store.set(PERSISTED[key], value)
 }
@@ -684,6 +746,8 @@ export const register: Register = on => {
     // The standalone Claude Sidebar app shows this now; the pane opens only on /codex-sidebar.
     $.clock.every(REFRESH_MS, () => void refresh($))
     $.clock.every(COMMAND_MS, () => void checkCommands($))
+    $.clock.every(FOCUS_MS, () => void writeFocus($))
+    $.clock.every(SEARCH_POLL_MS, () => void answerSearch($))
 
     return next(e)
   })

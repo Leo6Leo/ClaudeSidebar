@@ -213,7 +213,7 @@ test('a turn reports its start and end at once', async ($, on) => {
   on('turn.complete', () => ({ text: '' }))
   await startAndClose($)
   await $.turn.start({ text: 'hi', turnId: 't1' })
-  await $.turn.complete({ text: 'done', turnId: 't1', reason: 'answer' })
+  await $.turn.complete({ answer: 'done', durationMs: 1, isAborted: false, turnId: 't1', reason: 'answer' })
   const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
   await ui.unmount()
   expect(seen()).toEqual([true, false])
