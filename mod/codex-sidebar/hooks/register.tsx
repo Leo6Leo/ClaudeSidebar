@@ -4,12 +4,18 @@ import type { EngineInterface, Register } from 'claude-code'
 import type { Config, ListMessage, Row, Section, Session, Tab } from '../types'
 
 const PANE = 'codex-sidebar'
-const REFRESH_MS = 5000
+// A session reports its own turns the moment they start and end (`reportTurn`);
+// this timer only catches what no turn announces, such as a new title.
+const REFRESH_MS = 10000
+// With nothing running, the sessions are listed only this often.
+const IDLE_REFRESH_MS = 60000
+// The app's list lags a turn's start or end slightly; list once it has caught up.
+const AFTER_TURN_MS = 1500
 // What the app asks for (archive, rename, pin) is picked up sooner than that.
 const COMMAND_MS = 4000
 // How long the session that last listed the others keeps that job without
 // doing it again; past this, another session's mod takes over.
-const LEASE_MS = 15000
+const LEASE_MS = 25000
 const SESSIONS_PER_FOLDER = 5
 const RECENT_MS = 30 * 60000
 const SCRATCH = '/scratch-workspaces/'
@@ -25,6 +31,10 @@ let modsDir: string | undefined
 async function file($: EngineInterface, name: 'debug' | 'bridge' | 'commands' | 'results' | 'leader'): Promise<string> {
   modsDir ??= `${(await $.env.get('HOME')) ?? ''}/.claude/mods`
   return `${modsDir}/codex-sidebar-${name}.json`
+}
+// One short-lived file per session whose turn just started or ended.
+async function liveDir($: EngineInterface): Promise<string> {
+  return (await file($, 'bridge')).replace(/bridge\.json$/, 'live')
 }
 const BRIDGE_SCHEMA = 4
 
@@ -249,10 +259,44 @@ function latestMarks(a: Marks, b: Marks): Marks {
   return out
 }
 
+type Leader = { owner?: string; at?: number; listedAt?: number }
+
+// When this session last listed the others, and which listing it last took over.
+let listedAt = 0
+let followedAt = 0
+
+// Tells the sidebar app at once that this session's turn started or ended, in
+// a file of its own so sessions never overwrite each other's news.
+let reports: Promise<void> = Promise.resolve()
+let reportCount = 0
+function reportTurn($: EngineInterface, isRunning: boolean) {
+  const at = new Date().toISOString()
+  const mine = ++reportCount
+  reports = reports
+    .then(async () => {
+      let id = await read($, selfId)
+      if (!id) {
+        const self = await callJson<Raw>($, 'get_session', { session_id: 'self' }, [])
+        if (!self?.sessionId) return
+        id = self.sessionId
+        await update($, selfId, () => self.sessionId)
+      }
+      const path = `${await liveDir($)}/${id}.json`
+      await $.fs.write(path, JSON.stringify({ id, isRunning, at }))
+      // Read within moments; the list carries the state from then on.
+      $.clock.after(AFTER_TURN_MS, () => void refresh($, true))
+      $.clock.after(10000, () => {
+        if (mine === reportCount) void $.fs.remove(path).catch(() => {})
+      })
+    })
+    .catch(() => {})
+}
+
 // Takes the list another session's mod wrote, when one is doing that job.
 async function follow($: EngineInterface): Promise<boolean> {
-  const leader = parse<{ owner?: string; at?: number }>(await $.fs.read(await file($, 'leader')).catch(() => ''))
+  const leader = parse<Leader>(await $.fs.read(await file($, 'leader')).catch(() => ''))
   if (!leader?.owner || leader.owner === ME || Date.now() - (leader.at ?? 0) > LEASE_MS) return false
+  if (leader.listedAt && leader.listedAt === followedAt) return true
   const shared = parse<{ sessions?: Session[]; seen?: Marks }>(await $.fs.read(await file($, 'bridge')).catch(() => ''))
   if (!Array.isArray(shared?.sessions)) return false
   const next = shared.sessions
@@ -263,6 +307,17 @@ async function follow($: EngineInterface): Promise<boolean> {
     const mine = await callJson<Raw>($, 'get_session', { session_id: 'self' }, [])
     if (mine?.sessionId) await update($, selfId, () => mine.sessionId)
   }
+  followedAt = leader.listedAt ?? 0
+  return true
+}
+
+// Nothing runs and the last list is recent: keep the job without listing.
+async function rest($: EngineInterface): Promise<boolean> {
+  if (Date.now() - listedAt >= IDLE_REFRESH_MS) return false
+  if ((await read($, sessions)).some(s => s.isRunning)) return false
+  const leader = parse<Leader>(await $.fs.read(await file($, 'leader')).catch(() => ''))
+  if (leader?.owner !== ME) return false
+  await $.fs.write(await file($, 'leader'), JSON.stringify({ owner: ME, at: Date.now(), listedAt })).catch(() => {})
   return true
 }
 
@@ -278,7 +333,7 @@ async function refresh($: EngineInterface, now = false) {
   if (refreshing) return
   refreshing = true
   try {
-    if (!now && (await follow($).catch(() => false))) return
+    if (!now && ((await follow($).catch(() => false)) || (await rest($).catch(() => false)))) return
     await listSessions($)
   } finally {
     refreshing = false
@@ -294,7 +349,7 @@ async function listSessions($: EngineInterface) {
     await $.fs.write(await file($, 'debug'), JSON.stringify({ attempts }, null, 2)).catch(() => {})
     return
   }
-  await $.fs.write(await file($, 'leader'), JSON.stringify({ owner: ME, at: Date.now() })).catch(() => {})
+  await $.fs.write(await file($, 'leader'), JSON.stringify({ owner: ME, at: Date.now(), listedAt })).catch(() => {})
   const live = rows.filter(r => !r.isArchived)
   // list_sessions leaves out the session asking, so fetch this one each time.
   const mine = await callJson<Raw>($, 'get_session', { session_id: 'self' }, attempts)
@@ -330,6 +385,9 @@ async function listSessions($: EngineInterface) {
     folders: await knownFolders($),
   }
   await $.fs.write(await file($, 'bridge'), JSON.stringify(bridge)).catch(() => {})
+  // Only now is there a new list for the others to take.
+  listedAt = Date.now()
+  await $.fs.write(await file($, 'leader'), JSON.stringify({ owner: ME, at: listedAt, listedAt })).catch(() => {})
 }
 
 async function persist($: EngineInterface, key: keyof typeof PERSISTED, value: unknown) {
@@ -641,6 +699,16 @@ export const register: Register = on => {
   on('prompt.submit', async ($, e, next) => {
     const self = await read($, selfId)
     if (self) void markSeen($, [self])
+    return next(e)
+  })
+
+  on('turn.start', ($, e, next) => {
+    if (e.agentId === undefined) reportTurn($, true)
+    return next(e)
+  })
+
+  on('turn.complete', ($, e, next) => {
+    if (e.agentId === undefined) reportTurn($, false)
     return next(e)
   })
 

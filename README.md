@@ -54,7 +54,9 @@ The project has two parts:
 
 The two talk through JSON files in `~/.claude/mods/`:
 
-- `codex-sidebar-bridge.json`: the session list, written by the mod every few seconds.
+- `codex-sidebar-live/`: a session's own report that its turn started or ended, written at that moment.
+- `codex-sidebar-bridge.json`: the session list, written by the mod after each turn starts or ends,
+  every 10 seconds while a session runs, and once a minute otherwise.
 - `codex-sidebar-commands.json`: rename and archive requests from the app.
 - `codex-sidebar-results.json`: how those requests went.
 

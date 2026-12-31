@@ -196,7 +196,7 @@ private struct FolderBlock: View {
                         }
                         .transition(.opacity)
                     } else if busy {
-                        ProgressView().controlSize(.mini).frame(width: 14, height: 14)
+                        Spinner().frame(width: 14, height: 14)
                     } else if flagged && !isOpen {
                         Circle().fill(Color.accentColor).frame(width: 6, height: 6).frame(width: 14)
                     }
@@ -295,7 +295,7 @@ struct NoFolderFooter: View {
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.tertiary)
                         if busy {
-                            ProgressView().controlSize(.mini).frame(width: 14, height: 14)
+                            Spinner().frame(width: 14, height: 14)
                         } else if flagged && !isOpen {
                             Circle().fill(Color.accentColor).frame(width: 6, height: 6).frame(width: 14)
                         }

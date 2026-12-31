@@ -210,7 +210,7 @@ struct SessionRow: View {
                         .frame(width: 14, height: 14)
                         .help("回复已写完，后台任务还在跑")
                 } else if store.isWorking(session) {
-                    ProgressView().controlSize(.mini).frame(width: 14, height: 14)
+                    Spinner().frame(width: 14, height: 14)
                 } else if store.isLingering(session) {
                     Image(systemName: "moon.zzz")
                         .font(.system(size: 10, weight: .medium))

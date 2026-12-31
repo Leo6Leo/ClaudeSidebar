@@ -130,6 +130,15 @@ final class SidebarStore: ObservableObject {
     private var bestSchemaAt = Date.distantPast
 
     private var rawSessions: [Session] = []
+    /// The bridge's own list, before `turnReports` are laid over it.
+    private var bridgeSessions: [Session] = []
+    /// Each session's latest word on its own turn, until a list made
+    /// `reportLead` after it has caught up.
+    private var turnReports: [String: (running: Bool, at: Date)] = [:]
+    static let reportLead: TimeInterval = 3
+    private var folderWatch: FolderWatch?
+    private var lastReload = Date.distantPast
+    private var lastFinish = Date.distantPast
     /// Each session's running flag and activity time at the last look.
     private var lastLook: [String: (running: Bool, activity: Date)] = [:]
     /// When a stopped session's activity last moved: sub-agents and background
@@ -183,7 +192,10 @@ final class SidebarStore: ObservableObject {
         }
         reload()
         timer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.reload() }
+            Task { @MainActor in self?.tick() }
+        }
+        folderWatch = FolderWatch(path: Paths.mods) { [weak self] paths in
+            MainActor.assumeIsolated { self?.filesChanged(paths) }
         }
         currentSessionID = state.lastOpened
         readFocus()
@@ -192,7 +204,7 @@ final class SidebarStore: ObservableObject {
         }
         scanAgents()
         agentTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.scanAgents() }
+            Task { @MainActor in self?.tickAgents() }
         }
         scanProcesses()
         procTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
@@ -296,7 +308,51 @@ final class SidebarStore: ObservableObject {
 
     // MARK: Loading
 
+    /// Files say when they change, so with nothing working this does next to
+    /// nothing; a reload every half minute covers a change that went unheard.
+    private func tick() {
+        if !working.isEmpty || !quietMoves.isEmpty { updateWorking() }
+        if loadError != nil || !sentCommands.isEmpty || Date().timeIntervalSince(lastReload) > 30 { reload() }
+    }
+
+    /// Background work only outlives a turn, so look while something works and
+    /// for a little after a turn ends.
+    private func tickAgents() {
+        if !working.isEmpty || !agentBusy.isEmpty || Date().timeIntervalSince(lastFinish) < 30 { scanAgents() }
+    }
+
+    private func filesChanged(_ paths: [String]) {
+        var reported = false
+        for path in Set(paths) where path.hasPrefix(Paths.live + "/") {
+            // Gone again, or half written: another change follows that one.
+            guard let data = FileManager.default.contents(atPath: path),
+                  let report = try? JSONDecoder().decode(TurnReport.self, from: data),
+                  let at = Dates.parse(report.at), at > turnReports[report.id]?.at ?? .distantPast
+            else { continue }
+            turnReports[report.id] = (report.isRunning, at)
+            reported = true
+        }
+        if reported { takeSessions() }
+        if paths.contains(where: { $0 == Paths.bridge.path || $0 == Paths.results.path }) { reload() }
+    }
+
+    /// Lays the turn reports over the bridge's list and shows the result.
+    private func takeSessions() {
+        let listed = bridgeUpdatedAt ?? .distantPast
+        turnReports = turnReports.filter { listed < $0.value.at.addingTimeInterval(Self.reportLead) }
+        rawSessions = bridgeSessions.map { s in
+            guard let report = turnReports[s.id] else { return s }
+            var s = s
+            s.isRunning = report.running
+            if report.at > s.lastActivity { s.lastActivityAt = Dates.format(report.at) }
+            return s
+        }
+        watchTurns(rawSessions)
+        applyPending()
+    }
+
     func reload() {
+        lastReload = Date()
         // "3m ago" labels only need minutes; refreshing the clock on every
         // reload would redraw the whole list every second and a half.
         if Date().timeIntervalSince(now) > 30 { now = Date() }
@@ -326,9 +382,9 @@ final class SidebarStore: ObservableObject {
         }
         guard bridge.updatedAt != lastBridgeStamp else { return }
         lastBridgeStamp = bridge.updatedAt
-        rawSessions = bridge.sessions
+        bridgeSessions = bridge.sessions
+        takeSessions()
         updateSessionUsage()
-        watchTurns(bridge.sessions)
         matchAgents()
         if let folders = bridge.folders, !folders.isEmpty, folders != knownFolders {
             knownFolders = folders.filter { !$0.contains(Paths.scratchMarker) }
@@ -463,7 +519,8 @@ final class SidebarStore: ObservableObject {
 
     var isStale: Bool {
         guard let at = bridgeUpdatedAt else { return true }
-        return Date().timeIntervalSince(at) > 30
+        // With nothing running the mod lists only once a minute.
+        return Date().timeIntervalSince(at) > 150
     }
 
     // MARK: Layout
@@ -647,7 +704,9 @@ final class SidebarStore: ObservableObject {
                     state.finishedAt[s.id] = Dates.format(s.lastActivity)
                     finished = true
                     justFinished.insert(s.id)
-                } else if s.lastActivity > before.activity {
+                } else if s.lastActivity > before.activity,
+                          // Not the list settling on its own time for the turn that just ended.
+                          s.lastActivity.timeIntervalSince(state.finishedAt[s.id].flatMap(Dates.parse) ?? .distantPast) > 5 {
                     quietMoves[s.id] = Date()
                 }
             }
@@ -655,6 +714,7 @@ final class SidebarStore: ObservableObject {
         }
         if finished {
             save()
+            lastFinish = Date()
             scanAgents()
         }
         updateWorking()
@@ -889,7 +949,9 @@ final class SidebarStore: ObservableObject {
 
     func markSeen(_ list: [Session]) {
         for s in list {
-            state.seen[s.id] = s.lastActivityAt
+            // The turn's end as the session reported it can be a moment past the list's time.
+            let finished = state.finishedAt[s.id].flatMap(Dates.parse) ?? .distantPast
+            state.seen[s.id] = finished > s.lastActivity ? state.finishedAt[s.id] : s.lastActivityAt
             state.unread.remove(s.id)
         }
         save()

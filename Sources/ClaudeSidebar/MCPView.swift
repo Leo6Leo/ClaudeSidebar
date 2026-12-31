@@ -86,7 +86,7 @@ struct MCPRow: View {
                 }
                 Spacer(minLength: 4)
                 if mcp.busy.contains(server.id) {
-                    ProgressView().controlSize(.mini).frame(width: 14, height: 14)
+                    Spinner().frame(width: 14, height: 14)
                 } else if hovering && server.scope != .desktop {
                     MoreMenu(help: "更多") { menu }
                         .transition(.opacity)

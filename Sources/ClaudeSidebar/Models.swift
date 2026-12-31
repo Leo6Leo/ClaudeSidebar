@@ -5,8 +5,8 @@ struct Session: Codable, Identifiable, Hashable {
     let id: String
     var title: String
     let cwd: String
-    let isRunning: Bool
-    let lastActivityAt: String
+    var isRunning: Bool
+    var lastActivityAt: String
     let link: String?
     var pinned: Bool?
     /// The session this one was started from, for a side session.
@@ -52,6 +52,14 @@ struct Bridge: Codable {
     let commandResults: [String: CommandResult]?
     /// Folders Claude knows with no recent session: recent projects and presets.
     let folders: [String]?
+}
+
+/// A session's own word that its turn just started or ended, written the
+/// moment it happens and so ahead of the bridge.
+struct TurnReport: Codable {
+    let id: String
+    let isRunning: Bool
+    let at: String
 }
 
 /// A request the mod carries out with Claude's own session tools.
@@ -175,6 +183,9 @@ struct Focus: Decodable {
 enum Paths {
     static let home = FileManager.default.homeDirectoryForCurrentUser.path
     static let bridge = URL(fileURLWithPath: "\(home)/.claude/mods/codex-sidebar-bridge.json")
+    static let mods = "\(home)/.claude/mods"
+    /// Where each session reports its turns, one `TurnReport` file each.
+    static let live = "\(mods)/codex-sidebar-live"
     static let commands = URL(fileURLWithPath: "\(home)/.claude/mods/codex-sidebar-commands.json")
     static let results = URL(fileURLWithPath: "\(home)/.claude/mods/codex-sidebar-results.json")
     /// The session Claude's window shows focused, written by the mod each second.

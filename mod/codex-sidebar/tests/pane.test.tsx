@@ -154,6 +154,7 @@ function mockFiles(on: any, leader?: { owner: string; at: number }) {
   const files = new Map<string, string>([[SAVED, JSON.stringify(LIST)]])
   const removed: string[] = []
   const calls: string[] = []
+  const writes: { path: string; text: string }[] = []
   mockEngine(on, `Error: Output has been saved to ${SAVED}`, calls)
   on('fs.read', (_: unknown, e: any) => {
     if (leader && e.path.endsWith('codex-sidebar-leader.json')) return { value: JSON.stringify(leader) }
@@ -163,13 +164,14 @@ function mockFiles(on: any, leader?: { owner: string; at: number }) {
   })
   on('fs.write', (_: unknown, e: any) => {
     files.set(e.path, e.text)
+    writes.push({ path: e.path, text: e.text })
     return { value: undefined }
   })
   on('fs.remove', (_: unknown, e: any) => {
     removed.push(e.path)
     return { value: undefined }
   })
-  return { files, removed, calls }
+  return { files, removed, calls, writes }
 }
 
 async function startAndClose($: any) {
@@ -201,4 +203,18 @@ test('a leader gone quiet is replaced', async ($, on) => {
   await startAndClose($)
   expect(calls).toContain('list_sessions')
   expect([...files.keys()].some(path => path.endsWith('codex-sidebar-leader.json'))).toBe(true)
+})
+
+test('a turn reports its start and end at once', async ($, on) => {
+  const { writes } = mockFiles(on, { owner: 'other', at: Date.now() })
+  const seen = () =>
+    writes.filter(w => w.path.endsWith('codex-sidebar-live/local_self.json')).map(w => JSON.parse(w.text).isRunning)
+  on('turn.start', (_: unknown, e: any) => ({ turnId: e.turnId }))
+  on('turn.complete', () => ({ text: '' }))
+  await startAndClose($)
+  await $.turn.start({ text: 'hi', turnId: 't1' })
+  await $.turn.complete({ text: 'done', turnId: 't1', reason: 'answer' })
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  await ui.unmount()
+  expect(seen()).toEqual([true, false])
 })

@@ -24,7 +24,6 @@ enum ActivityStatus {
 /// A status dot; a running one breathes so it reads as live.
 struct StatusDotView: View {
     let status: ActivityStatus
-    @State private var breathe = false
 
     var body: some View {
         Circle()
@@ -36,17 +35,10 @@ struct StatusDotView: View {
             .frame(width: 7, height: 7)
             .overlay {
                 if status == .running {
-                    Circle()
-                        .stroke(status.color.opacity(0.5), lineWidth: 1.5)
-                        .scaleEffect(breathe ? 2.1 : 1)
-                        .opacity(breathe ? 0 : 0.9)
+                    PulseRing(color: status.color)
                 }
             }
             .frame(width: 14, height: 14)
-            .onAppear {
-                guard status == .running else { return }
-                withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { breathe = true }
-            }
     }
 }
 
@@ -221,7 +213,7 @@ struct SearchResultsView: View {
                 HStack(spacing: 6) {
                     SectionLabel(text: "对话内容", count: content.count)
                     if store.contentSearching {
-                        ProgressView().controlSize(.mini)
+                        Spinner()
                     }
                     Spacer()
                 }
